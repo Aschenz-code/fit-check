@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EVE Fit Check</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b24; --panel2: #1c2430; --line: #2a3443;
+    --text: #dbe3ee; --dim: #8593a6; --accent: #4fb3d9; --ok: #3fb97a; --bad: #e0605e; --warn: #d9a441;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display: flex; align-items: center; gap: 20px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 20; }
+  header h1 { font-size: 16px; margin: 0; letter-spacing: .5px; }
+  nav { display: flex; gap: 4px; }
+  nav a { color: var(--dim); text-decoration: none; padding: 6px 14px; border-radius: 6px; }
+  nav a.on { background: var(--panel2); color: var(--text); }
+  nav a:hover { color: var(--text); }
+  .spacer { flex: 1; }
+  .status { color: var(--dim); font-size: 12px; }
+  main { padding: 18px 20px 60px; max-width: 1500px; margin: 0 auto; }
+  button, .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; font: inherit; cursor: pointer; text-decoration: none; display: inline-block; }
+  button:hover, .btn:hover { border-color: var(--accent); }
+  button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #06202c; font-weight: 600; }
+  button.small { padding: 2px 8px; font-size: 12px; }
+  button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; font: inherit; }
+  input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  textarea { width: 100%; height: 300px; font: 12.5px/1.4 Consolas, monospace; resize: vertical; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .fit-layout { display: grid; grid-template-columns: 400px 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 950px) { .fit-layout { grid-template-columns: 1fr; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--dim); margin: 16px 0 8px; }
+  h2:first-child { margin-top: 0; }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .chip { border: 1px solid var(--line); background: var(--panel2); border-radius: 14px; padding: 2px 10px; font-size: 12px; cursor: pointer; user-select: none; }
+  .chip.hull { border-color: var(--accent); }
+  .chip.off { opacity: .4; text-decoration: line-through; }
+  .chip small { color: var(--dim); }
+  .warnbox { border: 1px solid var(--warn); color: var(--warn); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; margin-top: 10px; }
+  .summary { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+  .summary .big { font-size: 26px; font-weight: 600; }
+  .summary .big b { color: var(--ok); }
+  .bar { height: 6px; border-radius: 3px; background: var(--bad); overflow: hidden; margin-bottom: 14px; }
+  .bar div { height: 100%; background: var(--ok); }
+  .char { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); margin-bottom: 6px; }
+  .char > .head { display: flex; align-items: center; gap: 12px; padding: 7px 12px; }
+  .char.can > .head { border-left: 3px solid var(--ok); border-radius: 8px; }
+  .char.cannot > .head { border-left: 3px solid var(--bad); border-radius: 8px; cursor: pointer; }
+  .char img, td img { width: 36px; height: 36px; border-radius: 5px; background: var(--panel2); }
+  .char .name { font-weight: 600; }
+  .char .sub { color: var(--dim); font-size: 12px; }
+  .char .right { margin-left: auto; text-align: right; }
+  .char .miss { color: var(--bad); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .char .yes { color: var(--ok); font-weight: 600; }
+  .badge { font-size: 11px; border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; color: var(--dim); margin-left: 6px; white-space: nowrap; }
+  .badge.ok { color: var(--ok); border-color: var(--ok); }
+  .badge.warn { color: var(--warn); border-color: var(--warn); }
+  .detail { padding: 4px 12px 12px 63px; }
+  table { border-collapse: collapse; }
+  .detail table { width: 100%; font-size: 13px; }
+  .detail td { padding: 2px 8px 2px 0; border-bottom: 1px solid var(--line); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .lv { letter-spacing: 1px; }
+  .lv .have { color: var(--ok); } .lv .need { color: var(--bad); } .lv .none { color: var(--line); }
+  .empty { color: var(--dim); padding: 30px; text-align: center; }
+  /* skills matrix */
+  .matrix-wrap { overflow: auto; max-height: calc(100vh - 190px); border: 1px solid var(--line); border-radius: 10px; }
+  .matrix { font-size: 12.5px; }
+  .matrix th, .matrix td { padding: 3px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .matrix thead th { position: sticky; top: 0; background: var(--panel); z-index: 3; vertical-align: bottom; font-weight: 500; }
+  .matrix th.skill, .matrix td.skill { position: sticky; left: 0; background: var(--panel); z-index: 2; text-align: left; min-width: 230px; }
+  .matrix thead th.skill { z-index: 4; }
+  .matrix th.c { width: 62px; max-width: 62px; text-align: center; }
+  .matrix th.c div { overflow: hidden; text-overflow: ellipsis; max-width: 70px; font-size: 11px; }
+  .matrix td.c { text-align: center; font-variant-numeric: tabular-nums; }
+  .matrix tr.group td { background: var(--panel2); font-weight: 600; color: var(--accent); position: sticky; left: 0; }
+  .l0 { color: var(--line); } .l1, .l2 { color: #7f8ea3; } .l3 { color: #b9c6d6; } .l4 { color: #7fd0a3; } .l5 { color: #3fe08a; font-weight: 700; }
+  td.short { background: rgba(224, 96, 94, .22); color: #ffb3b1; }
+  td.met { background: rgba(63, 185, 122, .12); }
+  .to { color: var(--accent); font-size: 11px; font-weight: 600; }
+  .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, .6); z-index: 40; display: flex; align-items: center; justify-content: center; padding: 20px; }
+  .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; width: min(1000px, 100%); max-height: 100%; display: flex; flex-direction: column; }
+  .mhead { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .mhead img { width: 48px; height: 48px; border-radius: 6px; }
+  .mhead .name { font-weight: 600; font-size: 16px; } .mhead .sub, .mhead .right .sub { color: var(--dim); font-size: 12px; }
+  .mhead .right { margin-left: auto; text-align: right; } .mhead .miss { color: var(--bad); font-weight: 600; } .mhead .yes { color: var(--ok); font-weight: 600; }
+  .mbody { overflow: auto; padding: 0 16px 16px; }
+  .mbody table { width: 100%; font-size: 13px; }
+  .mbody th { text-align: left; color: var(--dim); font-weight: 500; font-size: 12px; padding: 4px 8px 4px 0; position: sticky; top: 0; background: var(--panel); }
+  .mbody td { padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .mbody tr.group td { color: var(--accent); font-weight: 600; padding-top: 10px; }
+  .mbody tr.yes td:first-child { color: var(--ok); } .mbody tr.no td:first-child { color: #ffb3b1; }
+  .mbody td.q { color: var(--accent); font-size: 12px; }
+  .mbody td.by { color: var(--dim); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+  .tree { max-height: 340px; overflow: auto; }
+  .node { padding: 4px 6px; cursor: pointer; border-radius: 5px; user-select: none; font-weight: 600; }
+  .node.l2 { padding-left: 24px; font-weight: 500; }
+  .node:hover, .leaf:hover { background: var(--panel2); }
+  .node small { color: var(--dim); font-weight: 400; margin-left: 4px; }
+  .node .tw { display: inline-block; width: 16px; color: var(--dim); }
+  .leaf { display: flex; align-items: center; padding: 3px 6px 3px 46px; cursor: pointer; border-radius: 5px; font-size: 13px; }
+  .leaf span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .leaf.on { color: var(--accent); background: var(--panel2); }
+  .leaf button { visibility: hidden; padding: 0 6px; }
+  .leaf:hover button { visibility: visible; }
+  .accts { display: grid; grid-template-columns: repeat(auto-fill, minmax(520px, 1fr)); gap: 14px; align-items: start; }
+  .acct { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .acct.idle { border-color: rgba(224, 96, 94, .5); }
+  .ahead { display: flex; align-items: center; gap: 8px; padding: 9px 12px; background: var(--panel2); }
+  .aname { font-weight: 600; font-size: 15px; }
+  .acct .sub { color: var(--dim); font-size: 12px; }
+  .badge.bad { color: var(--bad); border-color: var(--bad); }
+  .trow { display: flex; align-items: center; gap: 12px; padding: 7px 12px; border-top: 1px solid var(--line); }
+  .trow[data-queue] { cursor: pointer; } .trow[data-queue]:hover { background: var(--panel2); }
+  .trow img { width: 36px; height: 36px; border-radius: 5px; background: var(--panel2); }
+  .trow.training { border-left: 3px solid var(--ok); }
+  .trow:not(.training) { border-left: 3px solid transparent; opacity: .75; }
+  .tname { width: 170px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tskill { flex: 1; min-width: 0; }
+  .tq { width: 170px; flex: none; white-space: nowrap; text-align: right; font-size: 13px; }
+  .prog { height: 4px; border-radius: 2px; background: var(--line); margin-top: 4px; overflow: hidden; }
+  .prog div { height: 100%; background: var(--accent); }
+  .qlist { padding: 4px 12px 10px 63px; border-top: 1px solid var(--line); background: var(--bg); }
+  .qlist table { width: 100%; font-size: 12.5px; } .qlist td { padding: 2px 10px 2px 0; }
+  .badge.lsi { color: var(--warn); border-color: var(--warn); font-weight: 600; }
+  .badge.train { color: var(--accent); border-color: var(--accent); }
+  .detail td.q { color: var(--accent); font-size: 12px; white-space: nowrap; padding-left: 12px; }
+  /* characters */
+  .chars td, .chars th { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+  .chars th { color: var(--dim); font-weight: 500; font-size: 12px; }
+  .err { color: var(--bad); font-size: 12px; }
+  ol.setup { padding-left: 20px; } ol.setup li { margin-bottom: 8px; }
+  code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; user-select: all; }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel2); border: 1px solid var(--accent); border-radius: 8px; padding: 9px 16px; display: none; z-index: 50; }
+  #toast.bad { border-color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>EVE Fit Check</h1>
+  <nav>
+    <a href="#fit" data-tab="fit">Fit check</a>
+    <a href="#skills" data-tab="skills">Skills</a>
+    <a href="#training" data-tab="training">Training</a>
+    <a href="#characters" data-tab="characters">Characters</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="status" id="status"></span>
+  <button id="refreshAll" title="Re-read skills for every character from EVE">Refresh skills</button>
+</header>
+<main id="main"></main>
+<div id="modal"></div>
+<div id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmt = (n) => Math.round(n).toLocaleString("en-US");
+const spFor = (rank, lvl) => (lvl <= 0 ? 0 : Math.ceil(250 * rank * Math.pow(32, (lvl - 1) / 2)));
+const portrait = (id) => `https://images.evetech.net/characters/${id}/portrait?size=64`;
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+let S = null;                 // server state
+let SK = {};                  // skill dictionary (catalogue + anything a fit referenced)
+let fit = null;               // last /api/check result
+let excluded = new Set();     // item ids left out of the check
+let open = new Set();         // expanded character ids
+let openQ = new Set();        // characters whose full queue is shown on the Training tab
+const ui = {
+  text: store.get("fc.text", ""),
+  search: "", savedSearch: "", account: "", show: "all", sort: "free",
+  skillSearch: "", skillGroup: "", fitOnly: false, hideUntrained: true,
+};
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function toast(msg, bad) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = bad ? "bad" : ""; t.style.display = "block";
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => (t.style.display = "none"), bad ? 8000 : 3500);
+}
+
+function setState(s) {
+  S = s;
+  SK = { ...(fit ? fit.skills : {}), ...S.skills };
+  const c = S.catalog;
+  $("#status").textContent = c.error ? "Skill data failed to load — will retry on refresh"
+    : c.ready ? `${S.characters.length} character${S.characters.length === 1 ? "" : "s"}`
+    : `Loading skill data ${c.done}/${c.total || "…"}`;
+}
+
+async function loadState() {
+  setState(await api("/api/state"));
+  render();
+  if (!S.catalog.ready && !S.catalog.error) setTimeout(loadState, 2000);
+}
+
+// ------------------------------------------------------------- fit logic --
+
+/** Map skillId -> required level for the given items, prerequisites included. */
+function requirements(items) {
+  const need = new Map();
+  const visit = (id, lvl) => {
+    const cur = need.get(id) || 0;
+    if (cur >= lvl) return;
+    need.set(id, lvl);
+    if (!cur) for (const [p, pl] of SK[id]?.p || []) visit(p, pl);
+  };
+  for (const it of items) for (const [id, lvl] of it.req) visit(id, lvl);
+  return need;
+}
+
+/** Skill ids ordered so prerequisites come first. */
+function trainOrder(need) {
+  const out = [], seen = new Set();
+  const v = (id) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    for (const [p] of SK[id]?.p || []) if (need.has(p)) v(p);
+    out.push(id);
+  };
+  for (const id of need.keys()) v(id);
+  return out;
+}
+
+function dur(ms) {
+  if (ms <= 0) return "now";
+  const m = Math.floor(ms / 60000), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m % 60}m` : `${Math.max(1, m)}m`;
+}
+
+/** skillId -> { done: level the queue has already finished, max: highest level still queued, at: { level: finish ms | null if paused } } */
+function queueMap(ch) {
+  if (ch._q) return ch._q;
+  const map = new Map(), now = Date.now();
+  for (const [id, lvl, , fin] of ch.queue || []) {
+    const e = map.get(id) || { done: 0, max: 0, at: {} };
+    if (fin != null && fin <= now) e.done = Math.max(e.done, lvl);
+    else { e.max = Math.max(e.max, lvl); e.at[lvl] = fin; }
+    map.set(id, e);
+  }
+  return (ch._q = map);
+}
+
+function evaluate(ch, need, order) {
+  const missing = [];
+  const qm = queueMap(ch);
+  let sp = 0, omega = false;
+  for (const id of order) {
+    const lvl = need.get(id);
+    const [t0 = 0, activeLvl = t0, spIn = 0] = ch.skills[id] || [];
+    const q = qm.get(id);
+    const trained = Math.max(t0, q ? q.done : 0); // levels the queue finished since skills were last read
+    if (trained < lvl) {
+      const m = { id, have: trained, need: lvl, sp: Math.max(0, spFor(SK[id]?.r || 1, lvl) - spIn) };
+      if (q && q.max >= lvl) { m.inQueue = true; m.at = q.at[lvl] ?? null; }
+      else if (q && q.max > trained) m.partial = q.max;
+      sp += m.sp;
+      missing.push(m);
+    } else if (activeLvl < lvl && t0 >= lvl) omega = true;
+  }
+  const queued = missing.filter((m) => m.inQueue);
+  const allQueued = missing.length > 0 && queued.length === missing.length;
+  // readyAt: when the queue completes everything missing (null = queue is paused).
+  const readyAt = allQueued ? (queued.some((m) => m.at == null) ? null : Math.max(...queued.map((m) => m.at))) : undefined;
+  return { missing, sp, omega, can: missing.length === 0, queued: queued.length, allQueued, readyAt };
+}
+
+function visibleChars() {
+  const q = ui.search.trim().toLowerCase();
+  return S.characters.filter((c) =>
+    (!ui.account || c.account === ui.account) &&
+    (!q || c.name.toLowerCase().includes(q) || c.account.toLowerCase().includes(q)));
+}
+const accounts = () => [...new Set(S.characters.map((c) => c.account).filter(Boolean))].sort();
+
+async function runCheck() {
+  const text = $("#fitText") ? $("#fitText").value : ui.text;
+  ui.text = text; store.set("fc.text", text);
+  if (!text.trim()) { fit = null; return render(); }
+  try {
+    fit = await api("/api/check", { text });
+    excluded = new Set(); open = new Set();
+    SK = { ...fit.skills, ...S.skills };
+    render();
+  } catch (e) { toast("Check failed: " + e.message, true); }
+}
+
+// ---------------------------------------------------------------- render --
+
+function render() {
+  if (!S) return;
+  const tab = (location.hash.slice(1) || "fit");
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
+  const keep = document.activeElement && document.activeElement.id;
+  const pos = keep && document.activeElement.selectionStart;
+  $("#main").innerHTML = tab === "skills" ? skillsTab() : tab === "training" ? trainingTab() : tab === "characters" ? charsTab() : fitTab();
+  $("#modal").innerHTML = tab === "fit" && ui.modal ? skillModal() : "";
+  if (keep && $("#" + keep)) {
+    const el = $("#" + keep);
+    el.focus();
+    if (pos != null && el.setSelectionRange) try { el.setSelectionRange(pos, pos); } catch {}
+  }
+}
+
+function charFilters() {
+  const acc = accounts();
+  return `<input id="search" placeholder="Filter characters…" value="${esc(ui.search)}" data-ui="search" style="width:170px">
+    ${acc.length ? `<select data-ui="account"><option value="">All accounts</option>${acc.map((a) => `<option ${a === ui.account ? "selected" : ""}>${esc(a)}</option>`).join("")}</select>` : ""}`;
+}
+
+function fitTab() {
+  const saved = store.get("fc.saved", []);
+  const left = `<div class="panel">
+    <h2>Paste a fit</h2>
+    <textarea id="fitText" spellcheck="false" placeholder="[Ship, Fit name]&#10;Module&#10;Module, Charge&#10;Drone x5&#10;&#10;EFT format, a multibuy list, or just a ship name.">${esc(ui.text)}</textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="primary" data-act="check" title="Ctrl+Enter">Check</button>
+      <button data-act="paste">Paste from clipboard</button>
+      <button data-act="clear">Clear</button>
+      <div class="spacer"></div>
+      <button data-act="save" title="Save the current fit in this browser">Save fit</button>
+    </div>
+    ${fit ? itemsBlock() : ""}
+  </div>`;
+
+  let right;
+  if (!S.characters.length) {
+    right = `<div class="panel empty">No characters yet. Add them on the <a href="#characters" style="color:var(--accent)">Characters</a> tab.</div>`;
+  } else if (!fit) {
+    right = `<div class="panel empty">Paste a fit on the left to see who can fly it.</div>`;
+  } else right = resultsBlock();
+  return `<div class="fit-layout"><div>${left}${savedPanel(saved)}</div><div>${right}</div></div>`;
+}
+
+const shipOf = (text) => (text.match(/^\s*\[([^,\]]+),/) || [])[1]?.trim() || "";
+
+/** Saved fits as a tree: ship class -> ship -> fits, like the in-game fitting browser. */
+function savedPanel(saved) {
+  const q = ui.savedSearch.trim().toLowerCase();
+  const openSet = new Set(store.get("fc.tree", []));
+  const tree = new Map(); // class -> Map(ship -> [{ i, label, active }])
+  let shown = 0;
+  saved.forEach((f, i) => {
+    const ship = f.ship || shipOf(f.text) || "Other";
+    const cls = f.cls || (ship === "Other" ? "Other" : "Unknown class");
+    if (q && !`${f.name} ${ship} ${cls}`.toLowerCase().includes(q)) return;
+    // Drop a leading "Ship — " from the label, since the branch already says it.
+    const label = f.name.toLowerCase().startsWith(ship.toLowerCase() + " — ") ? f.name.slice(ship.length + 3) : f.name;
+    if (!tree.has(cls)) tree.set(cls, new Map());
+    const ships = tree.get(cls);
+    ships.set(ship, [...(ships.get(ship) || []), { i, label, active: f.text.trim() === ui.text.trim() }]);
+    shown++;
+  });
+  const last = (a, b) => (a === "Other") - (b === "Other") || a.localeCompare(b);
+  let html = "";
+  for (const cls of [...tree.keys()].sort(last)) {
+    const ships = tree.get(cls);
+    const n = [...ships.values()].reduce((t, a) => t + a.length, 0);
+    const cOpen = q || openSet.has("c:" + cls);
+    html += `<div class="node" data-node="c:${esc(cls)}"><span class="tw">${cOpen ? "▾" : "▸"}</span>${esc(cls)} <small>${n}</small></div>`;
+    if (!cOpen) continue;
+    for (const ship of [...ships.keys()].sort(last)) {
+      const fits = ships.get(ship).sort((a, b) => a.label.localeCompare(b.label));
+      const key = `s:${cls}/${ship}`;
+      const sOpen = q || openSet.has(key);
+      html += `<div class="node l2" data-node="${esc(key)}"><span class="tw">${sOpen ? "▾" : "▸"}</span>${esc(ship)} <small>${fits.length}</small></div>`;
+      if (!sOpen) continue;
+      html += fits.map((o) => `<div class="leaf ${o.active ? "on" : ""}" data-load="${o.i}" title="Load this fit"><span>${esc(o.label)}</span><button class="small danger" data-del="${o.i}" title="Delete this saved fit">✕</button></div>`).join("");
+    }
+  }
+  return `<div class="panel" style="margin-top:14px">
+    <div class="row" style="margin-bottom:8px"><h2 style="margin:0">Saved fits (${saved.length})</h2><div class="spacer"></div>
+      ${saved.length ? `<input id="savedSearch" data-ui="savedSearch" placeholder="Find…" value="${esc(ui.savedSearch)}" style="width:130px;padding:3px 8px">
+      <button class="small" data-act="treeAll" title="Expand or collapse everything">⇅</button>` : ""}</div>
+    <div class="tree">${html || `<div class="empty" style="padding:14px">${saved.length ? "No saved fit matches." : "Nothing saved yet. Paste a fit and click “Save fit”."}</div>`}</div>
+  </div>`;
+}
+
+/** Look up the ship class for saved fits that don't have one yet (older saves, or saved before a check). */
+async function fillClasses() {
+  const saved = store.get("fc.saved", []);
+  const todo = saved.filter((f) => !f.cls && (f.ship || shipOf(f.text)));
+  if (!todo.length) return;
+  try {
+    const names = [...new Set(todo.map((f) => f.ship || shipOf(f.text)))];
+    const map = await api("/api/classes", { names });
+    for (const f of todo) { f.ship = f.ship || shipOf(f.text); f.cls = map[f.ship] || "Unknown class"; }
+    store.set("fc.saved", saved);
+    render();
+  } catch {}
+}
+
+function itemsBlock() {
+  const labels = { hull: "Hull", module: "Modules", drone: "Drones", charge: "Charges", implant: "Implants", other: "Other" };
+  let html = `<h2>What counts <span style="text-transform:none;letter-spacing:0">— click an item to leave it out</span></h2>
+    <div class="row" style="margin-bottom:8px"><button class="small" data-act="hullOnly">Hull only</button><button class="small" data-act="allItems">Everything</button></div>`;
+  for (const kind of Object.keys(labels)) {
+    const items = fit.items.filter((i) => i.kind === kind);
+    if (!items.length) continue;
+    html += `<div class="sub" style="color:var(--dim);font-size:12px;margin:6px 0 3px">${labels[kind]}</div><div class="chips">` +
+      items.map((i) => `<span class="chip ${kind} ${excluded.has(i.id) ? "off" : ""}" data-item="${i.id}">${esc(i.name)}${i.qty > 1 ? ` <small>×${i.qty}</small>` : ""}</span>`).join("") + `</div>`;
+  }
+  if (fit.unresolved.length) {
+    html += `<div class="warnbox">Not recognised (ignored): ${fit.unresolved.map(esc).join(", ")}</div>`;
+  }
+  return html;
+}
+
+function resultsBlock() {
+  const items = fit.items.filter((i) => !excluded.has(i.id));
+  const need = requirements(items);
+  const order = trainOrder(need);
+  const hull = fit.items.find((i) => i.kind === "hull");
+  const hullNeed = hull ? requirements([hull]) : null;
+  const hullOrder = hullNeed ? trainOrder(hullNeed) : null;
+  const chars = visibleChars();
+  const rows = chars.map((c) => ({
+    c, r: evaluate(c, need, order),
+    hullOk: hullNeed ? evaluate(c, hullNeed, hullOrder).can : null,
+  }));
+  const can = rows.filter((x) => x.r.can).sort((a, b) => a.c.name.localeCompare(b.c.name));
+  const soon = (r) => (r.allQueued ? r.readyAt ?? 9e15 : Infinity);
+  const cannot = rows.filter((x) => !x.r.can).sort((a, b) =>
+    ui.sort === "name" ? a.c.name.localeCompare(b.c.name)
+    : ui.sort === "ready" ? (soon(a.r) === soon(b.r) ? a.r.sp - b.r.sp : soon(a.r) - soon(b.r))
+    : ui.sort === "sp" ? a.r.sp - b.r.sp
+    : ui.sort === "lsi" ? lsiCount(a.c, a.r.sp) - lsiCount(b.c, b.r.sp) || a.r.sp - b.r.sp
+    // default: characters whose free SP covers the gap first; least SP missing first within each group
+    : (b.c.unallocatedSp >= b.r.sp) - (a.c.unallocatedSp >= a.r.sp) || a.r.sp - b.r.sp);
+  resultsBlock.rows = new Map(rows.map((x) => [x.c.id, x]));
+  Object.assign(resultsBlock, { need, order, items });
+
+  const title = [fit.ship, fit.fitName].filter(Boolean).map(esc).join(" — ") || "Item list";
+  let html = `<div class="summary">
+      <span class="big"><b>${can.length}</b> of ${rows.length} can fly</span>
+      <span style="color:var(--dim)">${title} · ${need.size} skills required</span>
+    </div>
+    <div class="bar"><div style="width:${rows.length ? (can.length / rows.length) * 100 : 0}%"></div></div>
+    <div class="row" style="margin-bottom:14px">
+      ${charFilters()}
+      <select data-ui="show">
+        <option value="all" ${ui.show === "all" ? "selected" : ""}>Show everyone</option>
+        <option value="can" ${ui.show === "can" ? "selected" : ""}>Only who can fly</option>
+        <option value="cannot" ${ui.show === "cannot" ? "selected" : ""}>Only who cannot</option>
+      </select>
+      <select data-ui="sort">
+        <option value="free" ${ui.sort === "free" ? "selected" : ""}>Sort: free SP covers it first, then least SP missing</option>
+        <option value="lsi" ${ui.sort === "lsi" ? "selected" : ""}>Sort: fewest LSI needed</option>
+        <option value="sp" ${ui.sort === "sp" ? "selected" : ""}>Sort: least SP missing (ignore free SP)</option>
+        <option value="ready" ${ui.sort === "ready" ? "selected" : ""}>Sort: ready soonest (queue)</option>
+        <option value="name" ${ui.sort === "name" ? "selected" : ""}>Sort: name</option>
+      </select>
+    </div>`;
+
+  if (ui.show !== "cannot") {
+    html += `<h2>Can fly (${can.length})</h2>` + (can.length ? can.map(({ c, r }) => `
+      <div class="char can"><div class="head">
+        <img src="${portrait(c.id)}" alt="" loading="lazy">
+        <div><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.account || "—")} · ${fmt(c.totalSp)} SP</div></div>
+        <div class="right"><button class="small" data-modal="${c.id}" title="All skills this fit uses, for this character">Skills</button> <span class="yes">✓ Can fly</span>${r.omega ? `<span class="badge warn" title="Trained high enough, but some skills are capped while the account is Alpha">needs Omega</span>` : ""}</div>
+      </div></div>`).join("") : `<div class="empty">Nobody in this view.</div>`);
+  }
+  if (ui.show !== "can") {
+    html += `<h2>Cannot fly (${cannot.length})</h2>` + (cannot.length ? cannot.map(({ c, r, hullOk }) => `
+      <div class="char cannot"><div class="head" data-open="${c.id}">
+        <img src="${portrait(c.id)}" alt="" loading="lazy">
+        <div><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.account || "—")} · ${fmt(c.totalSp)} SP</div></div>
+        <div class="right"><button class="small" data-modal="${c.id}" title="All skills this fit uses, for this character">Skills</button> <span class="miss">${fmt(r.sp)} SP</span> <span class="sub">missing · ${r.missing.length} skill${r.missing.length === 1 ? "" : "s"}</span>
+          ${lsiCount(c, r.sp) ? `<span class="badge lsi" title="Large Skill Injectors needed after spending ${fmt(c.unallocatedSp)} free SP. At ${((c.totalSp + c.unallocatedSp) / 1e6).toFixed(1)}M SP the first one gives ${fmt(lsiYield(c.totalSp + c.unallocatedSp))} SP.">${lsiCount(c, r.sp)} LSI</span>` : ""}
+          ${r.allQueued ? `<span class="badge train" title="Every missing skill is already in the skill queue">${r.readyAt == null ? "all queued · paused" : "training · ready in " + dur(r.readyAt - Date.now())}</span>`
+            : r.queued ? `<span class="badge train" title="Missing skills already in the skill queue">${r.queued} of ${r.missing.length} in queue</span>` : ""}
+          ${hullOk === true ? `<span class="badge ok">can sit in hull</span>` : ""}
+          ${c.unallocatedSp >= r.sp && r.sp > 0 ? `<span class="badge ok" title="${fmt(c.unallocatedSp)} unallocated SP">covered by free SP</span>` : ""}
+          <span class="sub">${open.has(c.id) ? "▾" : "▸"}</span></div>
+      </div>${open.has(c.id) ? detail(c, r) : ""}</div>`).join("") : `<div class="empty">Nobody in this view.</div>`);
+  }
+  return html;
+}
+
+/** SP one Large Skill Injector gives at a given total SP. */
+const lsiYield = (total) => (total < 5e6 ? 500000 : total < 50e6 ? 400000 : total < 80e6 ? 300000 : 150000);
+
+/** Injectors needed to cover `missing` SP, using free SP first and stepping through the yield brackets. */
+function lsiCount(c, missing) {
+  let total = c.totalSp + c.unallocatedSp;
+  let need = missing - c.unallocatedSp;
+  let n = 0;
+  while (need > 0) {
+    const gain = lsiYield(total);
+    need -= gain; total += gain; n++;
+  }
+  return n;
+}
+
+/** Modal: every skill the current fit uses, for one character. */
+function skillModal() {
+  const row = fit && resultsBlock.rows && resultsBlock.rows.get(ui.modal);
+  if (!row) return "";
+  const { c, r } = row;
+  const { need, order, items } = resultsBlock;
+  const qm = queueMap(c);
+  const missing = new Map(r.missing.map((m) => [m.id, m]));
+  const usedBy = new Map(); // skill id -> items that require it directly
+  for (const it of items) for (const [id] of it.req) usedBy.set(id, [...(usedBy.get(id) || []), it.name]);
+
+  const byGroup = new Map();
+  for (const id of order) {
+    if (ui.modalMissing && !missing.has(id)) continue;
+    const g = S.groups[SK[id]?.g] || "Other";
+    byGroup.set(g, [...(byGroup.get(g) || []), id]);
+  }
+  let body = "";
+  for (const g of [...byGroup.keys()].sort()) {
+    body += `<tr class="group"><td colspan="6">${esc(g)}</td></tr>`;
+    for (const id of byGroup.get(g).sort((a, b) => SK[a].n.localeCompare(SK[b].n))) {
+      const lvl = need.get(id), m = missing.get(id), q = qm.get(id);
+      const have = m ? m.have : Math.max(c.skills[id]?.[0] || 0, q ? q.done : 0);
+      const queue = m
+        ? (m.inQueue ? (m.at == null ? "in queue · paused" : "in queue · done in " + dur(m.at - Date.now()))
+          : m.partial ? `<span style="color:var(--warn)">queued only to ${m.partial}</span>` : `<span style="color:var(--dim)">not queued</span>`)
+        : q && q.max > have ? `<span style="color:var(--dim)">training to ${q.max}</span>` : "";
+      const by = usedBy.get(id);
+      body += `<tr class="${m ? "no" : "yes"}">
+        <td>${m ? "✗" : "✓"} ${esc(SK[id]?.n || id)} <span style="color:var(--dim)">×${SK[id]?.r || 1}</span></td>
+        <td>${levelPips(have, lvl)}</td><td>${have} / ${lvl}</td>
+        <td class="num">${m ? fmt(m.sp) + " SP" : ""}</td><td class="q">${queue}</td>
+        <td class="by" title="${esc(by ? by.join(", ") : "Prerequisite of another required skill")}">${by ? esc(by.join(", ")) : "prerequisite"}</td></tr>`;
+    }
+  }
+  const lsi = lsiCount(c, r.sp);
+  return `<div class="backdrop" data-act="closeModal"><div class="modal" role="dialog">
+    <div class="mhead">
+      <img src="${portrait(c.id)}" alt="">
+      <div><div class="name">${esc(c.name)}</div><div class="sub">${[fit.ship, fit.fitName].filter(Boolean).map(esc).join(" — ")} · ${fmt(c.totalSp)} SP${c.unallocatedSp ? " · " + fmt(c.unallocatedSp) + " free" : ""}</div></div>
+      <div class="right">${r.can ? `<span class="yes">✓ Can fly</span>` : `<span class="miss">${fmt(r.sp)} SP</span> <span class="sub">missing${lsi ? " · " + lsi + " LSI" : ""}</span>`}
+        <div class="sub">${need.size - r.missing.length} of ${need.size} skills met</div></div>
+      <button data-act="closeModal" data-x="1" title="Close (Esc)">✕</button>
+    </div>
+    <div class="row" style="padding:8px 16px">
+      <label><input type="checkbox" data-ui="modalMissing" ${ui.modalMissing ? "checked" : ""}> Only missing skills</label>
+      ${r.can ? "" : `<button class="small" data-plan="${c.id}">Copy as skill plan</button>`}
+    </div>
+    <div class="mbody"><table>
+      <thead><tr><th>Skill</th><th>Level</th><th>Have / need</th><th class="num">SP missing</th><th>Queue</th><th>Needed by</th></tr></thead>
+      <tbody>${body || `<tr><td colspan="6" class="empty">Nothing missing.</td></tr>`}</tbody>
+    </table></div>
+  </div></div>`;
+}
+
+function levelPips(have, need) {
+  let s = "";
+  for (let i = 1; i <= 5; i++) s += `<span class="${i <= have ? "have" : i <= need ? "need" : "none"}">■</span>`;
+  return `<span class="lv">${s}</span>`;
+}
+
+function detail(c, r) {
+  return `<div class="detail"><table>
+    ${r.missing.map((m) => `<tr><td>${esc(SK[m.id]?.n || m.id)}</td><td>${levelPips(m.have, m.need)}</td><td>${m.have} → ${m.need}</td><td class="num">${fmt(m.sp)} SP</td><td class="q">${
+      m.inQueue ? (m.at == null ? "in queue · paused" : "in queue · done in " + dur(m.at - Date.now()))
+      : m.partial ? `<span style="color:var(--warn)">queued only to ${m.partial}</span>` : `<span style="color:var(--dim)">not queued</span>`}</td></tr>`).join("")}
+    ${c.queue == null ? `<tr><td colspan="5" class="sub" style="border:0;padding-top:6px">Skill queue not shared for this character — add it again on the Characters tab.</td></tr>` : ""}
+    </table>
+    <div class="row" style="margin-top:8px"><button class="small" data-plan="${c.id}" title="Copies a list you can import in EVE: Skills → Skill Plans → Import from clipboard">Copy as skill plan</button></div>
+  </div>`;
+}
+
+function skillsTab() {
+  if (!S.characters.length) return `<div class="panel empty">No characters yet. Add them on the <a href="#characters" style="color:var(--accent)">Characters</a> tab.</div>`;
+  const chars = visibleChars();
+  const need = fit ? requirements(fit.items.filter((i) => !excluded.has(i.id))) : new Map();
+  const fitOnly = ui.fitOnly && fit;
+  const q = ui.skillSearch.trim().toLowerCase();
+  const groups = Object.entries(S.groups).sort((a, b) => a[1].localeCompare(b[1]));
+  let body = "", count = 0;
+  for (const [gid, gname] of groups) {
+    if (ui.skillGroup && ui.skillGroup !== gid) continue;
+    const skills = Object.entries(SK).filter(([id, s]) => String(s.g) === gid &&
+      (!q || s.n.toLowerCase().includes(q)) &&
+      (!fitOnly || need.has(+id)) &&
+      (!ui.trainingOnly || chars.some((c) => (queueMap(c).get(+id)?.max || 0) > 0)) &&
+      (fitOnly || !ui.hideUntrained || chars.some((c) => c.skills[id])))
+      .sort((a, b) => a[1].n.localeCompare(b[1].n));
+    if (!skills.length) continue;
+    count += skills.length;
+    body += `<tr class="group"><td colspan="${chars.length + 2}">${esc(gname)}</td></tr>`;
+    for (const [id, s] of skills) {
+      const req = need.get(+id) || 0;
+      body += `<tr><td class="skill">${esc(s.n)} <span style="color:var(--dim)">×${s.r}</span></td>
+        <td class="c">${req || ""}</td>` +
+        chars.map((c) => {
+          const q = queueMap(c).get(+id);
+          const base = c.skills[id]?.[0] ?? null;
+          const lv = q && q.done > (base ?? 0) ? q.done : base;
+          const cls = req ? (lv >= req ? "met" : "short") : "";
+          const to = q && q.max > (lv ?? 0) ? q.max : 0;
+          const when = to ? ` · in queue to ${to}` + (q.at[to] == null ? " (paused)" : `, done in ${dur(q.at[to] - Date.now())}`) : "";
+          return `<td class="c l${lv ?? 0} ${cls}" title="${(base == null ? "Not injected" : fmt(c.skills[id][2]) + " SP") + when}">${lv == null ? "·" : lv}${to ? `<span class="to">→${to}</span>` : ""}</td>`;
+        }).join("") + `</tr>`;
+    }
+  }
+  return `<div class="row" style="margin-bottom:12px">
+      <input id="skillSearch" placeholder="Filter skills…" value="${esc(ui.skillSearch)}" data-ui="skillSearch" style="width:190px">
+      <select data-ui="skillGroup"><option value="">All groups</option>${groups.map(([id, n]) => `<option value="${id}" ${ui.skillGroup === id ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
+      ${charFilters()}
+      <label><input type="checkbox" data-ui="hideUntrained" ${ui.hideUntrained ? "checked" : ""}> Hide skills nobody has</label>
+      <label><input type="checkbox" data-ui="trainingOnly" ${ui.trainingOnly ? "checked" : ""}> Only skills in a queue</label>
+      <label title="${fit ? "" : "Check a fit first"}"><input type="checkbox" data-ui="fitOnly" ${fitOnly ? "checked" : ""} ${fit ? "" : "disabled"}> Only skills the current fit needs</label>
+      <span class="status">${count} skills · ${chars.length} characters</span>
+    </div>
+    <div class="matrix-wrap"><table class="matrix">
+      <thead><tr><th class="skill">Skill</th><th class="c" title="Level the current fit requires">Need</th>
+      ${chars.map((c) => `<th class="c" title="${esc(c.name)}${c.account ? " (" + esc(c.account) + ")" : ""} — ${fmt(c.totalSp)} SP"><img src="${portrait(c.id)}" alt="" loading="lazy" style="width:32px;height:32px;border-radius:4px"><div>${esc(c.name)}</div><div style="color:var(--dim)">${(c.totalSp / 1e6).toFixed(1)}M</div></th>`).join("")}
+      </tr></thead><tbody>${body || `<tr><td class="empty" colspan="${chars.length + 2}">No skills match.</td></tr>`}</tbody></table></div>`;
+}
+
+const when = (ms) => new Date(ms).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function trainingCell(c) {
+  if (c.queue == null) return `<span class="err" style="color:var(--warn)">Queue not shared — add again</span>`;
+  const now = Date.now();
+  const left = c.queue.filter(([, , , fin]) => fin == null || fin > now);
+  if (!left.length) return `<span class="err">Queue empty</span>`;
+  const [id, lvl, , fin] = left[0];
+  const name = `${esc(SK[id]?.n || id)} ${lvl}`;
+  if (fin == null) return `${name}<div class="sub" style="color:var(--warn);font-size:12px">Paused · ${left.length} queued</div>`;
+  const end = left[left.length - 1][3];
+  return `${name} <span style="color:var(--accent)">· ${dur(fin - now)}</span><div style="color:var(--dim);font-size:12px">${left.length} queued · ends in ${dur(end - now)}</div>`;
+}
+
+/** Training tab: per account, which characters are training and what. */
+function trainingTab() {
+  if (!S.characters.length) return `<div class="panel empty">No characters yet. Add them on the <a href="#characters" style="color:var(--accent)">Characters</a> tab.</div>`;
+  const now = Date.now();
+  const info = (c) => {
+    if (c.queue == null) return { state: "unknown", left: [] };
+    const left = c.queue.filter(([, , , fin]) => fin == null || fin > now);
+    if (!left.length) return { state: "empty", left };
+    if (left[0][3] == null) return { state: "paused", left };
+    return { state: "training", left, cur: left[0], end: left[left.length - 1][3] };
+  };
+  const byAccount = new Map();
+  for (const c of visibleChars()) {
+    const key = c.account || "";
+    byAccount.set(key, [...(byAccount.get(key) || []), { c, t: info(c) }]);
+  }
+  const rank = { training: 0, paused: 1, empty: 2, unknown: 3 };
+  let active = 0, idleAccounts = 0, html = "";
+  for (const acc of [...byAccount.keys()].sort((a, b) => !a - !b || a.localeCompare(b))) {
+    const all = byAccount.get(acc).sort((a, b) => rank[a.t.state] - rank[b.t.state] || a.c.name.localeCompare(b.c.name));
+    const training = all.filter((x) => x.t.state === "training");
+    active += training.length;
+    if (acc && !training.length) idleAccounts++;
+    const rows = ui.trainOnly ? training : all;
+    if (!rows.length && ui.trainOnly && !acc) continue;
+    html += `<div class="acct ${training.length ? "" : "idle"}">
+      <div class="ahead"><span class="aname">${acc ? esc(acc) : "No account label"}</span>
+        ${!acc ? `<span class="sub">set labels on the Characters tab to group these</span>`
+          : training.length ? `<span class="badge ok">${training.length} training</span>${training.length > 1 ? `<span class="badge" title="More than one character training on this account">multiple training</span>` : ""}`
+          : `<span class="badge bad">nothing training</span>`}
+        <span class="sub" style="margin-left:auto">${all.length} character${all.length === 1 ? "" : "s"}</span></div>
+      ${rows.map(({ c, t }) => {
+        let status;
+        if (t.state === "training") {
+          const [id, lvl, start, fin] = t.cur;
+          const pct = start ? Math.max(0, Math.min(100, ((now - start) / (fin - start)) * 100)) : 0;
+          status = `<div class="tskill"><b>${esc(SK[id]?.n || id)} ${lvl}</b> <span style="color:var(--accent)">· ${dur(fin - now)} left</span>
+              <div class="prog"><div style="width:${pct.toFixed(0)}%"></div></div></div>
+            <div class="tq" title="Whole queue finishes ${new Date(t.end).toLocaleString()}"><b style="color:${t.end - now < 864e5 ? "var(--warn)" : "inherit"}">${dur(t.end - now)} left</b> <span class="sub">· ${t.left.length} queued</span>
+              <div class="sub">ends ${when(t.end)}</div></div>`;
+        } else {
+          const label = { paused: `Paused · ${t.left.length} in queue`, empty: "Queue empty", unknown: "Queue not shared — add again on Characters tab" }[t.state];
+          status = `<div class="tskill" style="color:var(--dim)">${label}</div><div class="tq"></div>`;
+        }
+        return `<div class="trow ${t.state}" ${t.left.length ? `data-queue="${c.id}" title="Show the full queue"` : ""}>
+            <img src="${portrait(c.id)}" alt="" loading="lazy">
+            <div class="tname"><b>${esc(c.name)}</b><div class="sub">${fmt(c.totalSp)} SP</div></div>
+            ${status}<span class="sub" style="width:14px">${t.left.length ? (openQ.has(c.id) ? "▾" : "▸") : ""}</span>
+          </div>
+          ${openQ.has(c.id) && t.left.length ? `<div class="qlist"><table>${t.left.map(([id, lvl, , fin], i) =>
+            `<tr><td class="num" style="color:var(--dim)">${i + 1}</td><td>${esc(SK[id]?.n || id)} ${lvl}</td><td>${fin == null ? "paused" : "done in " + dur(fin - now)}</td><td style="color:var(--dim)">${fin == null ? "" : new Date(fin).toLocaleString()}</td></tr>`).join("")}</table></div>` : ""}`;
+      }).join("") || `<div class="sub" style="padding:8px 12px">No character training.</div>`}
+    </div>`;
+  }
+  const oldest = Math.min(...visibleChars().filter((c) => c.queue != null).map((c) => c.fetchedAt || 0));
+  const age = now - oldest;
+  return `<div class="row" style="margin-bottom:14px">
+      <span class="big" style="font-size:20px;font-weight:600"><b style="color:var(--ok)">${active}</b> training</span>
+      ${isFinite(oldest) ? `<span class="sub" style="color:${age > 15 * 60e3 ? "var(--warn)" : "var(--dim)"}" title="Times count down live from the queue as EVE reported it. Queue changes made in game show up after the next read (every 5 minutes while this tab is open).">Queues read from EVE ${age < 60e3 ? "just now" : dur(age) + " ago"}</span>` : ""}
+      ${idleAccounts ? `<span class="badge bad">${idleAccounts} account${idleAccounts === 1 ? "" : "s"} with nothing training</span>` : ""}
+      <div class="spacer"></div>
+      ${charFilters()}
+      <label><input type="checkbox" data-ui="trainOnly" ${ui.trainOnly ? "checked" : ""}> Only characters that are training</label>
+    </div>
+    <div class="accts">${html || `<div class="panel empty">No characters match.</div>`}</div>`;
+}
+
+function charsTab() {
+  const setup = `<div class="panel" style="max-width:760px">
+    <h2>One-time setup</h2>
+    <p>EVE only shares skills with a registered application. Registering is free and takes a minute.</p>
+    <ol class="setup">
+      <li>Open <a href="https://developers.eveonline.com/applications" target="_blank" rel="noopener" style="color:var(--accent)">developers.eveonline.com/applications</a> and create an application.</li>
+      <li>Callback URL: <code>${esc(S.callbackUrl)}</code></li>
+      <li>Enable the scope: <code>${esc(S.scopes)}</code></li>
+      <li>Copy the application's <b>Client ID</b> and paste it here (the secret key is not needed).</li>
+    </ol>
+    <div class="row"><input id="clientId" placeholder="Client ID" value="${esc(S.clientId)}" style="width:330px"><button class="primary" data-act="saveClient">Save</button></div>
+  </div>`;
+  if (!S.configured || ui.editClient) return setup;
+  const acc = accounts();
+  const total = S.characters.reduce((n, c) => n + c.totalSp, 0);
+  return `<div class="row" style="margin-bottom:14px">
+      <a class="btn primary" href="/login">+ Add character</a>
+      <span class="status">Each character logs in once. To add one from another account, choose “log in with a different account” on the EVE login page.</span>
+      <div class="spacer"></div>
+      <button class="small" data-act="editClient">Change Client ID</button>
+    </div>
+    <datalist id="accList">${acc.map((a) => `<option value="${esc(a)}">`).join("")}</datalist>
+    ${S.characters.length ? `<div class="panel"><table class="chars" style="width:100%">
+      <tr><th></th><th>Character</th><th>Account label</th><th class="num">Total SP</th><th class="num">Free SP</th><th>Training now</th><th>Skills read</th><th></th></tr>
+      ${[...S.characters].sort((a, b) => (a.account || "~").localeCompare(b.account || "~") || a.name.localeCompare(b.name)).map((c) => `<tr>
+        <td><img src="${portrait(c.id)}" alt="" loading="lazy"></td>
+        <td><b>${esc(c.name)}</b>${c.error ? `<div class="err">${esc(c.error)}</div>` : ""}</td>
+        <td><input list="accList" value="${esc(c.account)}" data-account="${c.id}" placeholder="e.g. Main" style="width:150px"></td>
+        <td class="num">${fmt(c.totalSp)}</td><td class="num">${fmt(c.unallocatedSp)}</td>
+        <td>${trainingCell(c)}</td>
+        <td>${c.fetchedAt ? new Date(c.fetchedAt).toLocaleString() : "never"}</td>
+        <td style="white-space:nowrap"><button class="small" data-refresh="${c.id}">Refresh</button> <button class="small danger" data-remove="${c.id}">Remove</button></td>
+      </tr>`).join("")}
+      <tr><td></td><td style="color:var(--dim)">${S.characters.length} characters</td><td></td><td class="num">${fmt(total)}</td><td colspan="4"></td></tr>
+    </table></div>` : `<div class="panel empty">No characters yet — click “Add character”.</div>`}`;
+}
+
+// ---------------------------------------------------------------- events --
+
+document.addEventListener("click", async (e) => {
+  const t = e.target.closest("[data-act],[data-item],[data-open],[data-plan],[data-refresh],[data-remove],[data-modal],[data-node],[data-del],[data-load],[data-queue],.modal");
+  if (!t || t.classList.contains("modal")) return; // clicks inside the modal body don't close it
+  const d = t.dataset;
+  try {
+    if (d.modal) { ui.modal = +d.modal; return render(); }
+    if (d.queue) { const id = +d.queue; openQ.has(id) ? openQ.delete(id) : openQ.add(id); return render(); }
+    if (d.node) {
+      const openSet = new Set(store.get("fc.tree", []));
+      openSet.has(d.node) ? openSet.delete(d.node) : openSet.add(d.node);
+      store.set("fc.tree", [...openSet]); return render();
+    }
+    if (d.del) {
+      const saved = store.get("fc.saved", []);
+      if (!confirm(`Delete saved fit "${saved[+d.del].name}"?`)) return;
+      saved.splice(+d.del, 1); store.set("fc.saved", saved); return render();
+    }
+    if (d.load) { $("#fitText").value = store.get("fc.saved", [])[+d.load].text; return runCheck(); }
+    if (d.act === "closeModal") { ui.modal = null; return render(); }
+    if (d.item) { const id = +d.item; excluded.has(id) ? excluded.delete(id) : excluded.add(id); return render(); }
+    if (d.open) { const id = +d.open; open.has(id) ? open.delete(id) : open.add(id); return render(); }
+    if (d.plan) {
+      const { r } = resultsBlock.rows.get(+d.plan);
+      const lines = [];
+      for (const m of r.missing) for (let l = m.have + 1; l <= m.need; l++) lines.push(`${SK[m.id]?.n} ${l}`);
+      await navigator.clipboard.writeText(lines.join("\n"));
+      return toast(`Copied ${lines.length} skill levels`);
+    }
+    if (d.refresh) { t.textContent = "…"; setState(await api("/api/refresh", { id: +d.refresh })); return render(); }
+    if (d.remove) {
+      const c = S.characters.find((x) => x.id === +d.remove);
+      if (!confirm(`Remove ${c.name} from Fit Check?`)) return;
+      await api("/api/character", { id: c.id, remove: true });
+      return loadState();
+    }
+    switch (d.act) {
+      case "check": return runCheck();
+      case "paste": $("#fitText").value = await navigator.clipboard.readText(); return runCheck();
+      case "clear": $("#fitText").value = ""; return runCheck();
+      case "hullOnly": excluded = new Set(fit.items.filter((i) => i.kind !== "hull").map((i) => i.id)); return render();
+      case "allItems": excluded = new Set(); return render();
+      case "save": {
+        const text = $("#fitText").value.trim();
+        if (!text) return toast("Paste a fit first", true);
+        const ship = shipOf(text);
+        const checked = fit && ui.text.trim() === text;
+        const name = prompt("Name for this fit:", (checked && fit.fitName) || (text.match(/^\s*\[[^,\]]+,\s*(.*)\]/) || [])[1] || "Fit");
+        if (!name) return;
+        const saved = store.get("fc.saved", []).filter((f) => !(f.name === name && (f.ship || shipOf(f.text)) === ship));
+        saved.push({ name, text, ship, cls: checked && fit.shipClass ? fit.shipClass : undefined });
+        store.set("fc.saved", saved);
+        // Open the branch the new fit lands in.
+        const cls = (checked && fit.shipClass) || (ship ? "Unknown class" : "Other");
+        store.set("fc.tree", [...new Set([...store.get("fc.tree", []), "c:" + cls, `s:${cls}/${ship || "Other"}`])]);
+        ui.text = text; toast("Saved"); render(); return fillClasses();
+      }
+      case "treeAll": {
+        const saved = store.get("fc.saved", []);
+        if (store.get("fc.tree", []).length) { store.set("fc.tree", []); return render(); }
+        const keys = new Set();
+        for (const f of saved) {
+          const ship = f.ship || shipOf(f.text) || "Other";
+          const cls = f.cls || (ship === "Other" ? "Other" : "Unknown class");
+          keys.add("c:" + cls); keys.add(`s:${cls}/${ship}`);
+        }
+        store.set("fc.tree", [...keys]); return render();
+      }
+      case "saveClient": {
+        await api("/api/config", { clientId: $("#clientId").value });
+        ui.editClient = false; return loadState();
+      }
+      case "editClient": ui.editClient = true; return render();
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+document.addEventListener("input", (e) => {
+  const k = e.target.dataset.ui;
+  if (!k || e.target.tagName === "SELECT" || e.target.type === "checkbox") return;
+  ui[k] = e.target.value; render();
+});
+document.addEventListener("change", async (e) => {
+  const t = e.target;
+  if (t.dataset.account) {
+    try { await api("/api/character", { id: +t.dataset.account, account: t.value }); await loadState(); }
+    catch (err) { toast(err.message, true); }
+    return;
+  }
+  const k = t.dataset.ui;
+  if (!k) return;
+  if (t.type === "checkbox") ui[k] = t.checked; else if (t.tagName === "SELECT") ui[k] = t.value; else return;
+  render();
+});
+document.addEventListener("paste", (e) => { if (e.target.id === "fitText") setTimeout(runCheck, 0); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && ui.modal) { ui.modal = null; render(); } });
+document.addEventListener("keydown", (e) => { if (e.target.id === "fitText" && e.ctrlKey && e.key === "Enter") runCheck(); });
+window.addEventListener("hashchange", render);
+
+$("#refreshAll").addEventListener("click", async (e) => {
+  e.target.disabled = true; e.target.textContent = "Refreshing…";
+  try { setState(await api("/api/refresh", {})); render(); toast("Skills refreshed"); }
+  catch (err) { toast(err.message, true); }
+  e.target.disabled = false; e.target.textContent = "Refresh skills";
+  if (!S.catalog.ready) loadState();
+});
+
+// Training tab: keep the countdowns live, and re-read queues from EVE when they are over 5 minutes old.
+let queueRefreshing = false;
+async function trainingTick() {
+  if (!S || location.hash !== "#training" || document.hidden) return;
+  const stale = S.characters.some((c) => !c.error && c.queue != null && Date.now() - (c.fetchedAt || 0) > 5 * 60e3);
+  if (stale && !queueRefreshing) {
+    queueRefreshing = true;
+    try { setState(await api("/api/refresh", {})); } catch {}
+    queueRefreshing = false;
+  }
+  if (location.hash !== "#training" || ui.modal || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) return;
+  render();
+}
+setInterval(trainingTick, 30e3);
+window.addEventListener("hashchange", trainingTick);
+document.addEventListener("visibilitychange", trainingTick);
+
+(async function init() {
+  const q = new URLSearchParams(location.search);
+  await loadState();
+  if (q.get("added")) toast(`Added ${q.get("added")}`);
+  if (q.get("login_error")) toast(`Login failed: ${q.get("login_error")}`, true);
+  if (q.size) history.replaceState(null, "", location.pathname + location.hash);
+  if (ui.text.trim()) runCheck();
+  fillClasses();
+  // Skills older than an hour are re-read quietly in the background.
+  if (S.characters.some((c) => !c.error && (!c.fetchedAt || Date.now() - c.fetchedAt > 3600e3))) {
+    api("/api/refresh", {}).then((s) => { setState(s); render(); }).catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>
