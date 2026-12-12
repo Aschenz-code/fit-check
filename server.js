@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 
-const PORT = 3210;
+const PORT = Number(process.env.PORT) || 3210;
 const ORIGIN = `http://localhost:${PORT}`;
 const CALLBACK_URL = `${ORIGIN}/callback`;
 const QUEUE_SCOPE = "esi-skills.read_skillqueue.v1";
@@ -38,6 +38,7 @@ function saveJson(name, value) {
 
 const config = loadJson("config.json", { clientId: "" });
 let characters = loadJson("characters.json", []);
+let fits = loadJson("fits.json", []); // saved fits: [{ name, text, ship, cls }]
 // Static game data fetched from ESI on demand and cached forever.
 const cache = loadJson("cache.json", { types: {}, groups: {}, names: {}, skillIds: null });
 
@@ -144,10 +145,100 @@ async function loadCatalog() {
       }),
     );
     catalog.ready = true;
+    loadRelated();
   } catch (err) {
     catalog.error = String(err.message || err);
     console.error("Skill catalogue load failed:", catalog.error);
   }
+}
+
+// Optional ("related") skills: which skills improve which modules. ESI lists each skill's effects but not
+// the group or skill an effect targets, so the effect details come from EVE Ref's public reference data.
+// Loaded once in the background and cached: { skillId: [["g", groupId] | ["s", skillId] | ["ship", 0]] }.
+const REF_DATA = "https://ref-data.everef.net";
+const related = { ready: false, loading: false, done: 0, total: 0, error: null };
+async function refJson(pathname) {
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await fetch(REF_DATA + pathname, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
+      if (res.ok) return await res.json();
+      if (res.status === 404) return {};
+      lastErr = new Error(`EVE Ref ${res.status} on ${pathname}`);
+    } catch (err) {
+      lastErr = err;
+    }
+    await sleep(800 * (attempt + 1));
+  }
+  throw lastErr;
+}
+function modifierTarget(m) {
+  if (m.domain === "itemID") return null; // changes the skill itself
+  if (m.func === "LocationGroupModifier") return m.group_id ? ["g", m.group_id] : null;
+  if (m.func === "LocationRequiredSkillModifier" || m.func === "OwnerRequiredSkillModifier") return m.skill_type_id ? ["s", m.skill_type_id] : null;
+  if ((m.func === "ItemModifier" || m.func === "LocationModifier") && m.domain === "shipID") return ["ship", 0];
+  return null;
+}
+async function loadRelated() {
+  if (related.loading || related.ready) return;
+  if (cache.related && cache.related.v === 1) { related.ready = true; return; }
+  if (!catalog.ready) return;
+  related.loading = true;
+  try {
+    related.error = null;
+    const ids = cache.skillIds.filter((id) => cache.types[id] && cache.types[id].pub);
+    related.total = ids.length;
+    related.done = 0;
+    const effects = new Map(); // effect id -> promise of targets
+    const effect = (id) => {
+      if (!effects.has(id)) effects.set(id, limited(() => refJson(`/dogma_effects/${id}`)).then((e) => (e.modifiers || []).map(modifierTarget).filter(Boolean)));
+      return effects.get(id);
+    };
+    const skills = {};
+    await Promise.all(ids.map(async (id) => {
+      const t = await esi(`/universe/types/${id}/`);
+      const targets = (await Promise.all((t.dogma_effects || []).map((e) => effect(e.effect_id)))).flat();
+      const uniq = [...new Set(targets.map((x) => x.join(":")))].map((x) => [x.split(":")[0], Number(x.split(":")[1])]);
+      if (uniq.length) skills[id] = uniq;
+      related.done++;
+    }));
+    cache.related = { v: 1, skills };
+    saveCacheSoon();
+    related.ready = true;
+  } catch (err) {
+    related.error = String(err.message || err);
+    console.error("Optional-skill data load failed:", related.error);
+  }
+  related.loading = false;
+}
+
+/** Skills that improve the fitted items without being required: [{ id, by: [item names], general }] or null while loading. */
+const SHIP_COMMAND_GROUP = 257; // ship-class skills: only bonus their own hulls, and those are already required
+const GENERAL_KEEP = new Set(["Spaceship Command", "Evasive Maneuvering"]);
+const GENERAL_DROP = new Set(["Cloning Facility Operation", "Research Project Management", "Survey", "Fighter Hangar Management", "Capital Jump Portal Generation"]);
+function relatedSkills(items, requiredIds) {
+  if (!related.ready) { loadRelated(); return null; }
+  const jumpCapable = [...requiredIds].some((id) => cache.types[id] && cache.types[id].n === "Jump Drive Operation");
+  const fitted = items.filter((i) => i.kind !== "hull");
+  const out = [];
+  for (const [sid, targets] of Object.entries(cache.related.skills)) {
+    const by = new Set();
+    let ship = false;
+    for (const [kind, key] of targets) {
+      if (kind === "ship") ship = true;
+      else for (const it of fitted) {
+        if (kind === "g" ? cache.types[it.id].g === key : it.req.some(([r]) => r === key)) by.add(it.name);
+      }
+    }
+    if (!by.size && ship) {
+      const t = cache.types[sid];
+      if (!t || GENERAL_DROP.has(t.n)) continue;
+      if (t.g === SHIP_COMMAND_GROUP && !GENERAL_KEEP.has(t.n)) continue;
+      if (/^Jump /.test(t.n) && !jumpCapable) continue;
+    }
+    if (by.size || ship) out.push({ id: Number(sid), by: [...by], general: !by.size });
+  }
+  return out;
 }
 
 function skillCatalog() {
@@ -268,12 +359,15 @@ async function checkFit(text) {
     await Promise.all(t.p.map(([pid]) => walk(pid)));
   };
   await Promise.all(items.flatMap((i) => i.req.map(([id]) => walk(id))));
+  const rel = relatedSkills(items, new Set(seen));
+  if (rel) await Promise.all(rel.map((x) => walk(x.id)));
 
   const order = { hull: 0, module: 1, drone: 2, charge: 3, implant: 4, other: 5 };
   items.sort((a, b) => order[a.kind] - order[b.kind] || a.name.localeCompare(b.name));
   const hullType = hull && cache.types[hull.id];
   const shipClass = hullType && cache.groups[hullType.g] ? cache.groups[hullType.g].name : null;
-  return { ship, shipClass, fitName, items, unresolved: [...new Set(unresolved)], skills: extraSkills };
+  return { ship, shipClass, fitName, items, unresolved: [...new Set(unresolved)], skills: extraSkills,
+    related: rel, relatedState: { done: related.done, total: related.total, error: related.error } };
 }
 
 // -------------------------------------------------------------------- SSO --
@@ -386,6 +480,7 @@ function publicState() {
     callbackUrl: CALLBACK_URL,
     scopes: SCOPES,
     catalog,
+    fits,
     ...skillCatalog(),
     characters: characters.map((c) => ({
       id: c.id,
@@ -416,7 +511,7 @@ async function readJson(req) {
   let size = 0;
   for await (const c of req) {
     size += c.length;
-    if (size > 1e6) throw new Error("Body too large");
+    if (size > 5e6) throw new Error("Body too large");
     chunks.push(c);
   }
   return chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {};
@@ -489,6 +584,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Ship name -> ship class (e.g. "Gila" -> "Cruiser"), for grouping saved fits.
+    if (route === "POST /api/fits") {
+      const body = await readJson(req);
+      if (!Array.isArray(body.fits)) return send(res, 400, { error: "fits must be a list" });
+      const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+      fits = body.fits.slice(0, 2000)
+        .map((f) => ({ name: str(f && f.name, 200), text: str(f && f.text, 20000), ship: str(f && f.ship, 100), cls: str(f && f.cls, 100) }))
+        .filter((f) => f.name && f.text);
+      saveJson("fits.json", fits);
+      return send(res, 200, { fits });
+    }
+
     if (route === "POST /api/classes") {
       const body = await readJson(req);
       const names = (body.names || []).map(String).slice(0, 300);

@@ -4,10 +4,13 @@ A small tool that runs on your own PC and shows which of your EVE Online charact
 
 - Paste a fit (EFT format, multibuy, or plain item names) and see who can fly it.
 - For characters that cannot: missing skills, skill points needed, and Large Skill Injectors needed.
+- Skill level slider (Can fly / at least III / IV / V) and − / + buttons to set the level you want per skill.
+- Optional skills: a collapsible list of skills that improve the fit without being required; + adds one to the check.
+- Saved fits grouped by ship class and ship, stored in the `data` folder so every browser on the PC sees them.
 - Skills overview across all characters.
 - Training tab: per account, who is training, time left for the whole queue, and when it ends.
 
-Everything stays on your PC. The tool talks only to EVE's own servers and can only read skills and skill queues.
+Everything stays on your PC. The tool talks to EVE's own servers, plus one public EVE reference site (EVE Ref) for game data, and can only read skills and skill queues.
 
 ## What you need
 
@@ -93,7 +96,7 @@ If the login ends with an error about the callback or redirect, the Callback URL
 
 ## Privacy
 
-- Everything stays on your PC. The tool talks only to EVE's own servers.
+- Everything stays on your PC. The tool talks to EVE's own servers. Once, on first use, it also downloads public game data (which skills improve which modules) from ref-data.everef.net; nothing about you or your characters is sent there.
 - The `data` folder (created on first start) holds your EVE login tokens, unencrypted. Never send that folder to anyone.
 - The tool can only read skills and skill queues. It cannot change anything on your characters.
 - To remove the tool's access, delete the `data` folder, or revoke the application under third-party applications in EVE account management.

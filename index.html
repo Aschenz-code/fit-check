@@ -64,6 +64,14 @@
   .detail td { padding: 2px 8px 2px 0; border-bottom: 1px solid var(--line); }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .lv { letter-spacing: 1px; }
+  .opt { margin-top: 10px; font-size: 13px; }
+  .opthead { cursor: pointer; padding: 4px 0; font-weight: 600; } .opthead:hover { color: var(--accent); }
+  .opt .sub { color: var(--dim); font-size: 12px; font-weight: 400; }
+  .opt table { width: 100%; margin: 4px 0 6px; } .opt td { padding: 2px 8px 2px 0; border-bottom: 1px solid var(--line); }
+  .opt tr.on td:first-child { color: var(--accent); }
+  .opt td.by { color: var(--dim); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step { margin-left: 6px; white-space: nowrap; } .step button { padding: 0 6px; min-width: 22px; line-height: 18px; margin-left: 2px; }
+  .step button:disabled { opacity: .3; cursor: default; }
   .lv .have { color: var(--ok); } .lv .need { color: var(--bad); } .lv .none { color: var(--line); }
   .empty { color: var(--dim); padding: 30px; text-align: center; }
   /* skills matrix */
@@ -172,12 +180,33 @@ let SK = {};                  // skill dictionary (catalogue + anything a fit re
 let fit = null;               // last /api/check result
 let excluded = new Set();     // item ids left out of the check
 let open = new Set();         // expanded character ids
+let targets = new Map();      // skill id -> level chosen by hand with the + / − buttons
 let openQ = new Set();        // characters whose full queue is shown on the Training tab
 const ui = {
   text: store.get("fc.text", ""),
   search: "", savedSearch: "", account: "", show: "all", sort: "free",
   skillSearch: "", skillGroup: "", fitOnly: false, hideUntrained: true,
+  minLvl: store.get("fc.minLvl", 0), // 0 = just able to fly; 3-5 = every listed skill at least that level
 };
+
+// Saved fits live in the tool's data folder (shared by every browser). A server from before that
+// change sends no list, and the browser's own storage is used as before.
+const getSaved = () => (S && S.fits ? S.fits : store.get("fc.saved", []));
+function setSaved(list) {
+  if (!(S && S.fits)) return store.set("fc.saved", list);
+  S.fits = list;
+  api("/api/fits", { fits: list }).then((r) => { S.fits = r.fits; }).catch((e) => toast("Saving fits failed: " + e.message, true));
+}
+/** One time per browser: copy fits saved in this browser into the shared list. The browser copy is kept. */
+function moveLocalFits() {
+  if (!(S && S.fits) || store.get("fc.savedMoved", false)) return;
+  const local = store.get("fc.saved", []);
+  const key = (f) => f.name + "\n" + f.text;
+  const have = new Set(S.fits.map(key));
+  const extra = local.filter((f) => f && f.name && f.text && !have.has(key(f)));
+  if (extra.length) { setSaved([...S.fits, ...extra]); render(); toast(`Moved ${extra.length} saved fit${extra.length === 1 ? "" : "s"} from this browser`); }
+  store.set("fc.savedMoved", true);
+}
 
 async function api(path, body) {
   const res = await fetch(path, body === undefined ? {} : {
@@ -211,8 +240,10 @@ async function loadState() {
 
 // ------------------------------------------------------------- fit logic --
 
+const MIN_LEVELS = [0, 3, 4, 5], ROMAN = ["", "I", "II", "III", "IV", "V"];
+
 /** Map skillId -> required level for the given items, prerequisites included. */
-function requirements(items) {
+function requirements(items, min = 0) {
   const need = new Map();
   const visit = (id, lvl) => {
     const cur = need.get(id) || 0;
@@ -220,8 +251,47 @@ function requirements(items) {
     need.set(id, lvl);
     if (!cur) for (const [p, pl] of SK[id]?.p || []) visit(p, pl);
   };
-  for (const it of items) for (const [id, lvl] of it.req) visit(id, lvl);
+  // min: floor for the skills the items themselves list (their prerequisites keep their own levels).
+  for (const it of items) for (const [id, lvl] of it.req) visit(id, Math.max(lvl, min));
   return need;
+}
+
+function addSkill(need, id, lvl) {
+  const cur = need.get(id) || 0;
+  if (cur >= lvl) return;
+  need.set(id, lvl);
+  if (!cur) for (const [p, pl] of SK[id]?.p || []) addSkill(need, p, pl);
+}
+const isOptional = (id) => !!fit && (fit.related || []).some((x) => x.id === id);
+
+/**
+ * Levels to check for the items: fit minimums (base), raised by the slider, then the hand-set levels on top.
+ * Optional skills given a level by hand join the check together with their prerequisites.
+ * floor = the lowest level − may go to for each skill.
+ */
+function fitNeed(items) {
+  const base = requirements(items);
+  const need = requirements(items, MIN_LEVELS[ui.minLvl] || 0);
+  const floor = new Map(base);
+  const added = new Set();
+  let custom = 0;
+  for (const [id, lvl] of targets) {
+    if (base.has(id) || lvl < 1 || !isOptional(id)) continue;
+    added.add(id); custom++;
+    for (const [p, pl] of SK[id]?.p || []) addSkill(floor, p, pl);
+    addSkill(need, id, Math.min(5, lvl));
+  }
+  for (const [id, lvl] of targets) {
+    if (added.has(id) || !need.has(id)) continue;
+    const want = Math.max(floor.get(id) || 0, Math.min(5, lvl));
+    if (want !== need.get(id)) { need.set(id, want); custom++; }
+  }
+  return { need, base, floor, custom };
+}
+
+/** − / + buttons that change the level wanted for one skill (never below what the fit itself needs). */
+function stepper(id, lvl, base = 0, up = 1) {
+  return `<span class="step"><button class="small" data-lvl="${id}:-1" title="Want one level less (minimum ${base} for this fit)" ${lvl <= base ? "disabled" : ""}>−</button><button class="small" data-lvl="${id}:${up}" title="Want one level more" ${lvl >= 5 ? "disabled" : ""}>+</button></span>`;
 }
 
 /** Skill ids ordered so prerequisites come first. */
@@ -294,10 +364,37 @@ async function runCheck() {
   if (!text.trim()) { fit = null; return render(); }
   try {
     fit = await api("/api/check", { text });
-    excluded = new Set(); open = new Set();
+    excluded = new Set(); open = new Set(); targets = new Map();
     SK = { ...fit.skills, ...S.skills };
+    // A server started before optional skills existed sends no state for them: say so instead of waiting.
+    if (!fit.relatedState) fit.relatedState = { error: "restart the tool: close the black window and run start.bat again" };
+    relPolls = 0;
     render();
+    pollRelated();
   } catch (e) { toast("Check failed: " + e.message, true); }
+}
+
+// The optional-skill data is downloaded once, in the background; ask again until it is there
+// (at most 40 times, about two minutes), redrawing only when the progress changed.
+let relTimer = null, relPolls = 0;
+function pollRelated() {
+  clearTimeout(relTimer);
+  if (!fit || fit.related || fit.relatedState.error) return;
+  if (++relPolls > 40) { fit.relatedState = { error: "still not loaded after two minutes — press Check to try again" }; return render(); }
+  relTimer = setTimeout(async () => {
+    if (!fit || fit.related) return;
+    const before = fit.relatedState.done;
+    try {
+      const f = await api("/api/check", { text: ui.text });
+      if (!fit) return;
+      fit.related = f.related;
+      fit.relatedState = f.relatedState || { error: "restart the tool: close the black window and run start.bat again" };
+      Object.assign(fit.skills, f.skills);
+      SK = { ...fit.skills, ...S.skills };
+    } catch {}
+    if (fit.related || fit.relatedState.error || fit.relatedState.done !== before) render();
+    pollRelated();
+  }, 3000);
 }
 
 // ---------------------------------------------------------------- render --
@@ -308,8 +405,17 @@ function render() {
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tab));
   const keep = document.activeElement && document.activeElement.id;
   const pos = keep && document.activeElement.selectionStart;
+  // The page is rebuilt on every change: remember where each scrollable area was and put it back.
+  const SCROLLERS = [".mbody", ".tree", ".matrix-wrap"];
+  const scroll = SCROLLERS.map((q) => { const el = $(q); return el ? [el.scrollTop, el.scrollLeft] : null; });
+  const pageY = window.scrollY;
   $("#main").innerHTML = tab === "skills" ? skillsTab() : tab === "training" ? trainingTab() : tab === "characters" ? charsTab() : fitTab();
   $("#modal").innerHTML = tab === "fit" && ui.modal ? skillModal() : "";
+  if (render.tab === tab) {
+    SCROLLERS.forEach((q, i) => { const el = $(q); if (el && scroll[i]) { el.scrollTop = scroll[i][0]; el.scrollLeft = scroll[i][1]; } });
+    if (window.scrollY !== pageY) window.scrollTo(window.scrollX, pageY);
+  }
+  render.tab = tab;
   if (keep && $("#" + keep)) {
     const el = $("#" + keep);
     el.focus();
@@ -324,7 +430,7 @@ function charFilters() {
 }
 
 function fitTab() {
-  const saved = store.get("fc.saved", []);
+  const saved = getSaved();
   const left = `<div class="panel">
     <h2>Paste a fit</h2>
     <textarea id="fitText" spellcheck="false" placeholder="[Ship, Fit name]&#10;Module&#10;Module, Charge&#10;Drone x5&#10;&#10;EFT format, a multibuy list, or just a ship name.">${esc(ui.text)}</textarea>
@@ -393,14 +499,14 @@ function savedPanel(saved) {
 
 /** Look up the ship class for saved fits that don't have one yet (older saves, or saved before a check). */
 async function fillClasses() {
-  const saved = store.get("fc.saved", []);
+  const saved = getSaved();
   const todo = saved.filter((f) => !f.cls && (f.ship || shipOf(f.text)));
   if (!todo.length) return;
   try {
     const names = [...new Set(todo.map((f) => f.ship || shipOf(f.text)))];
     const map = await api("/api/classes", { names });
     for (const f of todo) { f.ship = f.ship || shipOf(f.text); f.cls = map[f.ship] || "Unknown class"; }
-    store.set("fc.saved", saved);
+    setSaved(saved);
     render();
   } catch {}
 }
@@ -423,15 +529,21 @@ function itemsBlock() {
 
 function resultsBlock() {
   const items = fit.items.filter((i) => !excluded.has(i.id));
-  const need = requirements(items);
+  const min = MIN_LEVELS[ui.minLvl] || 0;
+  const { need, base, floor, custom } = fitNeed(items);
   const order = trainOrder(need);
   const hull = fit.items.find((i) => i.kind === "hull");
   const hullNeed = hull ? requirements([hull]) : null;
   const hullOrder = hullNeed ? trainOrder(hullNeed) : null;
+  const raised = min || custom;
+  const baseOrder = raised ? trainOrder(base) : null;
+  const yes = custom ? "Meets your levels" : min ? `All at ${ROMAN[min]} or higher` : "Can fly";
+  const no = custom ? "Below your levels" : min ? `Below ${ROMAN[min]}` : "Cannot fly";
   const chars = visibleChars();
   const rows = chars.map((c) => ({
     c, r: evaluate(c, need, order),
     hullOk: hullNeed ? evaluate(c, hullNeed, hullOrder).can : null,
+    flyOk: raised ? evaluate(c, base, baseOrder).can : null,
   }));
   const can = rows.filter((x) => x.r.can).sort((a, b) => a.c.name.localeCompare(b.c.name));
   const soon = (r) => (r.allQueued ? r.readyAt ?? 9e15 : Infinity);
@@ -443,15 +555,19 @@ function resultsBlock() {
     // default: characters whose free SP covers the gap first; least SP missing first within each group
     : (b.c.unallocatedSp >= b.r.sp) - (a.c.unallocatedSp >= a.r.sp) || a.r.sp - b.r.sp);
   resultsBlock.rows = new Map(rows.map((x) => [x.c.id, x]));
-  Object.assign(resultsBlock, { need, order, items });
+  Object.assign(resultsBlock, { need, order, items, base: floor, req: base, yes });
 
   const title = [fit.ship, fit.fitName].filter(Boolean).map(esc).join(" — ") || "Item list";
   let html = `<div class="summary">
-      <span class="big"><b>${can.length}</b> of ${rows.length} can fly</span>
+      <span class="big"><b>${can.length}</b> of ${rows.length} ${custom ? "meet your levels" : min ? `have the skills at ${ROMAN[min]}+` : "can fly"}</span>
       <span style="color:var(--dim)">${title} · ${need.size} skills required</span>
     </div>
     <div class="bar"><div style="width:${rows.length ? (can.length / rows.length) * 100 : 0}%"></div></div>
     <div class="row" style="margin-bottom:14px">
+      <label class="lvl" title="Can fly: the minimum levels the hull and modules ask for. III / IV / V: every skill the hull and modules list must be at least that level. Prerequisite-only skills keep their own levels.">Skill level
+        <input type="range" id="minLvl" data-ui="minLvl" min="0" max="3" step="1" value="${ui.minLvl}" style="width:110px;vertical-align:middle">
+        <b style="display:inline-block;min-width:92px;color:${min ? "var(--accent)" : "inherit"}">${min ? "at least " + ROMAN[min] : "Can fly"}</b></label>
+      ${targets.size ? `<button class="small" data-act="resetLvls" title="Drop the levels set by hand with + and −">Reset ${targets.size} manual level${targets.size === 1 ? "" : "s"}</button>` : ""}
       ${charFilters()}
       <select data-ui="show">
         <option value="all" ${ui.show === "all" ? "selected" : ""}>Show everyone</option>
@@ -468,15 +584,15 @@ function resultsBlock() {
     </div>`;
 
   if (ui.show !== "cannot") {
-    html += `<h2>Can fly (${can.length})</h2>` + (can.length ? can.map(({ c, r }) => `
+    html += `<h2>${yes} (${can.length})</h2>` + (can.length ? can.map(({ c, r }) => `
       <div class="char can"><div class="head">
         <img src="${portrait(c.id)}" alt="" loading="lazy">
         <div><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.account || "—")} · ${fmt(c.totalSp)} SP</div></div>
-        <div class="right"><button class="small" data-modal="${c.id}" title="All skills this fit uses, for this character">Skills</button> <span class="yes">✓ Can fly</span>${r.omega ? `<span class="badge warn" title="Trained high enough, but some skills are capped while the account is Alpha">needs Omega</span>` : ""}</div>
+        <div class="right"><button class="small" data-modal="${c.id}" title="All skills this fit uses, for this character">Skills</button> <span class="yes">✓ ${yes}</span>${r.omega ? `<span class="badge warn" title="Trained high enough, but some skills are capped while the account is Alpha">needs Omega</span>` : ""}</div>
       </div></div>`).join("") : `<div class="empty">Nobody in this view.</div>`);
   }
   if (ui.show !== "can") {
-    html += `<h2>Cannot fly (${cannot.length})</h2>` + (cannot.length ? cannot.map(({ c, r, hullOk }) => `
+    html += `<h2>${no} (${cannot.length})</h2>` + (cannot.length ? cannot.map(({ c, r, hullOk, flyOk }) => `
       <div class="char cannot"><div class="head" data-open="${c.id}">
         <img src="${portrait(c.id)}" alt="" loading="lazy">
         <div><div class="name">${esc(c.name)}</div><div class="sub">${esc(c.account || "—")} · ${fmt(c.totalSp)} SP</div></div>
@@ -484,7 +600,7 @@ function resultsBlock() {
           ${lsiCount(c, r.sp) ? `<span class="badge lsi" title="Large Skill Injectors needed after spending ${fmt(c.unallocatedSp)} free SP. At ${((c.totalSp + c.unallocatedSp) / 1e6).toFixed(1)}M SP the first one gives ${fmt(lsiYield(c.totalSp + c.unallocatedSp))} SP.">${lsiCount(c, r.sp)} LSI</span>` : ""}
           ${r.allQueued ? `<span class="badge train" title="Every missing skill is already in the skill queue">${r.readyAt == null ? "all queued · paused" : "training · ready in " + dur(r.readyAt - Date.now())}</span>`
             : r.queued ? `<span class="badge train" title="Missing skills already in the skill queue">${r.queued} of ${r.missing.length} in queue</span>` : ""}
-          ${hullOk === true ? `<span class="badge ok">can sit in hull</span>` : ""}
+          ${flyOk ? `<span class="badge ok" title="Has the minimum skills to fly this fit">can fly the fit</span>` : hullOk === true ? `<span class="badge ok">can sit in hull</span>` : ""}
           ${c.unallocatedSp >= r.sp && r.sp > 0 ? `<span class="badge ok" title="${fmt(c.unallocatedSp)} unallocated SP">covered by free SP</span>` : ""}
           <span class="sub">${open.has(c.id) ? "▾" : "▸"}</span></div>
       </div>${open.has(c.id) ? detail(c, r) : ""}</div>`).join("") : `<div class="empty">Nobody in this view.</div>`);
@@ -537,9 +653,9 @@ function skillModal() {
       const by = usedBy.get(id);
       body += `<tr class="${m ? "no" : "yes"}">
         <td>${m ? "✗" : "✓"} ${esc(SK[id]?.n || id)} <span style="color:var(--dim)">×${SK[id]?.r || 1}</span></td>
-        <td>${levelPips(have, lvl)}</td><td>${have} / ${lvl}</td>
+        <td>${levelPips(have, lvl)}</td><td style="white-space:nowrap">${have} / ${lvl} ${stepper(id, lvl, resultsBlock.base.get(id))}</td>
         <td class="num">${m ? fmt(m.sp) + " SP" : ""}</td><td class="q">${queue}</td>
-        <td class="by" title="${esc(by ? by.join(", ") : "Prerequisite of another required skill")}">${by ? esc(by.join(", ")) : "prerequisite"}</td></tr>`;
+        <td class="by" title="${esc(by ? by.join(", ") : "Prerequisite of another required skill")}">${by ? esc(by.join(", ")) : targets.has(id) && isOptional(id) ? "optional" : "prerequisite"}</td></tr>`;
     }
   }
   const lsi = lsiCount(c, r.sp);
@@ -547,7 +663,7 @@ function skillModal() {
     <div class="mhead">
       <img src="${portrait(c.id)}" alt="">
       <div><div class="name">${esc(c.name)}</div><div class="sub">${[fit.ship, fit.fitName].filter(Boolean).map(esc).join(" — ")} · ${fmt(c.totalSp)} SP${c.unallocatedSp ? " · " + fmt(c.unallocatedSp) + " free" : ""}</div></div>
-      <div class="right">${r.can ? `<span class="yes">✓ Can fly</span>` : `<span class="miss">${fmt(r.sp)} SP</span> <span class="sub">missing${lsi ? " · " + lsi + " LSI" : ""}</span>`}
+      <div class="right">${r.can ? `<span class="yes">✓ ${resultsBlock.yes}</span>` : `<span class="miss">${fmt(r.sp)} SP</span> <span class="sub">missing${lsi ? " · " + lsi + " LSI" : ""}</span>`}
         <div class="sub">${need.size - r.missing.length} of ${need.size} skills met</div></div>
       <button data-act="closeModal" data-x="1" title="Close (Esc)">✕</button>
     </div>
@@ -558,8 +674,40 @@ function skillModal() {
     <div class="mbody"><table>
       <thead><tr><th>Skill</th><th>Level</th><th>Have / need</th><th class="num">SP missing</th><th>Queue</th><th>Needed by</th></tr></thead>
       <tbody>${body || `<tr><td colspan="6" class="empty">Nothing missing.</td></tr>`}</tbody>
-    </table></div>
+    </table>${optionalBlock(c)}</div>
   </div></div>`;
+}
+
+/** Collapsible list of skills that improve the fit without being required, for one character. */
+function optionalBlock(c) {
+  if (!fit.related) {
+    const st = fit.relatedState || {};
+    return `<div class="opt"><div class="sub">Optional skills: ${st.error ? "not available — " + esc(st.error) : `loading skill effect data${st.total ? ` ${st.done}/${st.total}` : ""}…`}</div></div>`;
+  }
+  const { need, req, base } = resultsBlock;
+  // Everything that is not a requirement of the fit itself. Skills given a level by hand stay listed here
+  // (first), so their level can still be changed even when this character already has it.
+  const all = fit.related.filter((x) => !req.has(x.id) && SK[x.id]);
+  const general = all.filter((x) => x.general).length;
+  const list = all.filter((x) => ui.optGeneral || !x.general || need.has(x.id))
+    .sort((a, b) => need.has(b.id) - need.has(a.id) || a.general - b.general || SK[a.id].n.localeCompare(SK[b.id].n));
+  const chosen = list.filter((x) => need.has(x.id)).length;
+  const qm = queueMap(c);
+  let html = `<div class="opt"><div class="opthead" data-act="toggleOpt">${ui.optOpen ? "▾" : "▸"} Optional skills (${list.length})${chosen ? ` <span style="color:var(--accent)">· ${chosen} added to the check</span>` : ""} <span class="sub">improve this fit but are not required · + adds one to the check</span></div>`;
+  if (ui.optOpen) {
+    html += `<table>${list.map((x) => {
+      const q = qm.get(x.id);
+      const [t0 = 0, , spIn = 0] = c.skills[x.id] || [];
+      const have = Math.max(t0, q ? q.done : 0);
+      const want = need.get(x.id) || 0;
+      const sp = want > have ? Math.max(0, spFor(SK[x.id].r || 1, want) - spIn) : 0;
+      // first + asks for one level more than this character has
+      const up = want ? 1 : Math.min(5, have + 1);
+      return `<tr class="${want ? "on" : ""}"><td>${esc(SK[x.id].n)} <span style="color:var(--dim)">×${SK[x.id].r || 1}</span></td><td>${levelPips(have, want)}</td><td style="white-space:nowrap">${have} / ${want || "–"} ${stepper(x.id, want, base.get(x.id) || 0, up)}</td><td class="num">${sp ? fmt(sp) + " SP" : want ? "✓" : ""}</td><td class="q">${q && q.max > have ? "training to " + q.max : ""}</td><td class="by" title="${esc(x.by.join(", "))}">${x.general ? "whole ship" : esc(x.by.join(", "))}</td></tr>`;
+    }).join("") || `<tr><td class="sub">None.</td></tr>`}</table>
+    <label class="sub"><input type="checkbox" data-ui="optGeneral" ${ui.optGeneral ? "checked" : ""}> Include general ship skills (${general})</label>`;
+  }
+  return html + `</div>`;
 }
 
 function levelPips(have, need) {
@@ -570,11 +718,12 @@ function levelPips(have, need) {
 
 function detail(c, r) {
   return `<div class="detail"><table>
-    ${r.missing.map((m) => `<tr><td>${esc(SK[m.id]?.n || m.id)}</td><td>${levelPips(m.have, m.need)}</td><td>${m.have} → ${m.need}</td><td class="num">${fmt(m.sp)} SP</td><td class="q">${
+    ${r.missing.map((m) => `<tr><td>${esc(SK[m.id]?.n || m.id)}</td><td>${levelPips(m.have, m.need)}</td><td style="white-space:nowrap">${m.have} → ${m.need} ${stepper(m.id, m.need, resultsBlock.base.get(m.id))}</td><td class="num">${fmt(m.sp)} SP</td><td class="q">${
       m.inQueue ? (m.at == null ? "in queue · paused" : "in queue · done in " + dur(m.at - Date.now()))
       : m.partial ? `<span style="color:var(--warn)">queued only to ${m.partial}</span>` : `<span style="color:var(--dim)">not queued</span>`}</td></tr>`).join("")}
     ${c.queue == null ? `<tr><td colspan="5" class="sub" style="border:0;padding-top:6px">Skill queue not shared for this character — add it again on the Characters tab.</td></tr>` : ""}
     </table>
+    ${optionalBlock(c)}
     <div class="row" style="margin-top:8px"><button class="small" data-plan="${c.id}" title="Copies a list you can import in EVE: Skills → Skill Plans → Import from clipboard">Copy as skill plan</button></div>
   </div>`;
 }
@@ -582,7 +731,7 @@ function detail(c, r) {
 function skillsTab() {
   if (!S.characters.length) return `<div class="panel empty">No characters yet. Add them on the <a href="#characters" style="color:var(--accent)">Characters</a> tab.</div>`;
   const chars = visibleChars();
-  const need = fit ? requirements(fit.items.filter((i) => !excluded.has(i.id))) : new Map();
+  const need = fit ? fitNeed(fit.items.filter((i) => !excluded.has(i.id))).need : new Map();
   const fitOnly = ui.fitOnly && fit;
   const q = ui.skillSearch.trim().toLowerCase();
   const groups = Object.entries(S.groups).sort((a, b) => a[1].localeCompare(b[1]));
@@ -749,7 +898,7 @@ function charsTab() {
 // ---------------------------------------------------------------- events --
 
 document.addEventListener("click", async (e) => {
-  const t = e.target.closest("[data-act],[data-item],[data-open],[data-plan],[data-refresh],[data-remove],[data-modal],[data-node],[data-del],[data-load],[data-queue],.modal");
+  const t = e.target.closest("[data-act],[data-item],[data-open],[data-plan],[data-refresh],[data-remove],[data-modal],[data-node],[data-del],[data-load],[data-queue],[data-lvl],.modal");
   if (!t || t.classList.contains("modal")) return; // clicks inside the modal body don't close it
   const d = t.dataset;
   try {
@@ -761,11 +910,26 @@ document.addEventListener("click", async (e) => {
       store.set("fc.tree", [...openSet]); return render();
     }
     if (d.del) {
-      const saved = store.get("fc.saved", []);
+      const saved = getSaved();
       if (!confirm(`Delete saved fit "${saved[+d.del].name}"?`)) return;
-      saved.splice(+d.del, 1); store.set("fc.saved", saved); return render();
+      saved.splice(+d.del, 1); setSaved(saved); return render();
     }
-    if (d.load) { $("#fitText").value = store.get("fc.saved", [])[+d.load].text; return runCheck(); }
+    if (d.load) {
+      const f = getSaved()[+d.load];
+      $("#fitText").value = f.text;
+      ui.loaded = { name: f.name, ship: f.ship || shipOf(f.text) }; // offered as the name when saving again
+      return runCheck();
+    }
+    if (d.lvl) {
+      const [id, step] = d.lvl.split(":").map(Number);
+      const want = Math.max(resultsBlock.base.get(id) || 0, Math.min(5, (resultsBlock.need.get(id) || 0) + step));
+      targets.set(id, want);
+      // back on what the slider gives anyway (or an optional skill back to "not wanted"): no longer a manual level
+      if (want === (requirements(resultsBlock.items, MIN_LEVELS[ui.minLvl] || 0).get(id) || 0)) targets.delete(id);
+      return render();
+    }
+    if (d.act === "resetLvls") { targets = new Map(); return render(); }
+    if (d.act === "toggleOpt") { ui.optOpen = !ui.optOpen; return render(); }
     if (d.act === "closeModal") { ui.modal = null; return render(); }
     if (d.item) { const id = +d.item; excluded.has(id) ? excluded.delete(id) : excluded.add(id); return render(); }
     if (d.open) { const id = +d.open; open.has(id) ? open.delete(id) : open.add(id); return render(); }
@@ -785,8 +949,8 @@ document.addEventListener("click", async (e) => {
     }
     switch (d.act) {
       case "check": return runCheck();
-      case "paste": $("#fitText").value = await navigator.clipboard.readText(); return runCheck();
-      case "clear": $("#fitText").value = ""; return runCheck();
+      case "paste": $("#fitText").value = await navigator.clipboard.readText(); ui.loaded = null; return runCheck();
+      case "clear": $("#fitText").value = ""; ui.loaded = null; return runCheck();
       case "hullOnly": excluded = new Set(fit.items.filter((i) => i.kind !== "hull").map((i) => i.id)); return render();
       case "allItems": excluded = new Set(); return render();
       case "save": {
@@ -794,18 +958,28 @@ document.addEventListener("click", async (e) => {
         if (!text) return toast("Paste a fit first", true);
         const ship = shipOf(text);
         const checked = fit && ui.text.trim() === text;
-        const name = prompt("Name for this fit:", (checked && fit.fitName) || (text.match(/^\s*\[[^,\]]+,\s*(.*)\]/) || [])[1] || "Fit");
+        // A fit opened from the saved list keeps its saved name, as long as it is still the same ship.
+        const suggested = (ui.loaded && ui.loaded.ship === ship && ui.loaded.name)
+          || (checked && fit.fitName) || (text.match(/^\s*\[[^,\]]+,\s*(.*)\]/) || [])[1] || "Fit";
+        const name = (prompt("Name for this fit:", suggested) || "").trim();
         if (!name) return;
-        const saved = store.get("fc.saved", []).filter((f) => !(f.name === name && (f.ship || shipOf(f.text)) === ship));
-        saved.push({ name, text, ship, cls: checked && fit.shipClass ? fit.shipClass : undefined });
-        store.set("fc.saved", saved);
+        const saved = [...getSaved()];
+        const entry = { name, text, ship, cls: checked && fit.shipClass ? fit.shipClass : undefined };
+        const at = saved.findIndex((f) => f.name === name && (f.ship || shipOf(f.text)) === ship);
+        if (at >= 0) {
+          if (saved[at].text.trim() !== text && !confirm(`A saved fit named "${name}"${ship ? " for " + ship : ""} already exists.\n\nOverwrite it with the fit in the box? The old version cannot be brought back.`)) return;
+          if (!entry.cls) entry.cls = saved[at].cls;
+          saved[at] = entry; // replace in place
+        } else saved.push(entry);
+        setSaved(saved);
+        ui.loaded = { name, ship };
         // Open the branch the new fit lands in.
         const cls = (checked && fit.shipClass) || (ship ? "Unknown class" : "Other");
         store.set("fc.tree", [...new Set([...store.get("fc.tree", []), "c:" + cls, `s:${cls}/${ship || "Other"}`])]);
-        ui.text = text; toast("Saved"); render(); return fillClasses();
+        ui.text = text; toast(at >= 0 ? `Overwrote "${name}"` : "Saved"); render(); return fillClasses();
       }
       case "treeAll": {
-        const saved = store.get("fc.saved", []);
+        const saved = getSaved();
         if (store.get("fc.tree", []).length) { store.set("fc.tree", []); return render(); }
         const keys = new Set();
         for (const f of saved) {
@@ -826,7 +1000,7 @@ document.addEventListener("click", async (e) => {
 
 document.addEventListener("input", (e) => {
   const k = e.target.dataset.ui;
-  if (!k || e.target.tagName === "SELECT" || e.target.type === "checkbox") return;
+  if (!k || e.target.tagName === "SELECT" || e.target.type === "checkbox" || e.target.type === "range") return;
   ui[k] = e.target.value; render();
 });
 document.addEventListener("change", async (e) => {
@@ -838,7 +1012,7 @@ document.addEventListener("change", async (e) => {
   }
   const k = t.dataset.ui;
   if (!k) return;
-  if (t.type === "checkbox") ui[k] = t.checked; else if (t.tagName === "SELECT") ui[k] = t.value; else return;
+  if (t.type === "checkbox") ui[k] = t.checked; else if (t.tagName === "SELECT") ui[k] = t.value; else if (t.type === "range") { ui[k] = +t.value; store.set("fc." + k, ui[k]); } else return;
   render();
 });
 document.addEventListener("paste", (e) => { if (e.target.id === "fitText") setTimeout(runCheck, 0); });
@@ -874,6 +1048,7 @@ document.addEventListener("visibilitychange", trainingTick);
 (async function init() {
   const q = new URLSearchParams(location.search);
   await loadState();
+  moveLocalFits();
   if (q.get("added")) toast(`Added ${q.get("added")}`);
   if (q.get("login_error")) toast(`Login failed: ${q.get("login_error")}`, true);
   if (q.size) history.replaceState(null, "", location.pathname + location.hash);
